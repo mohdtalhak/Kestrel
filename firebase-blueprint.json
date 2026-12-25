@@ -1,0 +1,300 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private profile and UI preferences for an authenticated TokenShelf developer.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google Sign-In.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Private user email address isolated to owner-only reads.",
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google avatar URL.",
+          "maxLength": 1000
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Saved light or dark theme preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "theme", "createdAt", "updatedAt"]
+    },
+    "TokenEntry": {
+      "title": "Token Entry",
+      "description": "Saved API, JWT, OAuth, or database token with expiration metadata and soft-delete support.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document ID matching the path wildcard.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-friendly token name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "project": {
+          "type": "string",
+          "description": "Service or tool category such as Spring Boot, Postman, or DBeaver.",
+          "maxLength": 100
+        },
+        "environment": {
+          "type": "string",
+          "enum": ["local", "dev", "staging", "prod", "other"],
+          "description": "Target deployment environment."
+        },
+        "authType": {
+          "type": "string",
+          "enum": ["bearer_jwt", "api_key", "refresh_token", "oauth", "db_credential", "basic_auth", "custom"],
+          "description": "Token or credential format."
+        },
+        "headerName": {
+          "type": "string",
+          "description": "HTTP header name such as Authorization or X-API-Key.",
+          "maxLength": 100
+        },
+        "value": {
+          "type": "string",
+          "description": "Exact token value saved verbatim.",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Optional API base URL, host, or JDBC connection hint.",
+          "maxLength": 500
+        },
+        "accountLabel": {
+          "type": "string",
+          "description": "Optional login email, username, or client ID associated with the token.",
+          "maxLength": 200
+        },
+        "roles": {
+          "type": "string",
+          "description": "Optional role or OAuth scope summary.",
+          "maxLength": 300
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional usage notes or curl hints.",
+          "maxLength": 4000
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 10 short organization tags."
+        },
+        "isFavorite": {
+          "type": "boolean",
+          "description": "Pinned favorite flag."
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Soft-delete flag indicating the token is in Trash."
+        },
+        "deletedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Nullable server timestamp when moved to Trash."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Nullable expiration timestamp from JWT exp or manual override."
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Nullable issued-at timestamp from JWT iat."
+        },
+        "jwtSubject": {
+          "type": "string",
+          "description": "Optional decoded JWT sub claim.",
+          "maxLength": 256
+        },
+        "jwtIssuer": {
+          "type": "string",
+          "description": "Optional decoded JWT iss claim.",
+          "maxLength": 500
+        },
+        "version": {
+          "type": "number",
+          "description": "Monotonically incremented revision number starting at 1."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "project",
+        "environment",
+        "authType",
+        "headerName",
+        "value",
+        "endpoint",
+        "accountLabel",
+        "roles",
+        "notes",
+        "tags",
+        "isFavorite",
+        "isDeleted",
+        "deletedAt",
+        "expiresAt",
+        "issuedAt",
+        "jwtSubject",
+        "jwtIssuer",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TokenHistory": {
+      "title": "Token History Entry",
+      "description": "Immutable revision and audit record for token creation, replacement, restore, or deletion.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "History entry ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tokenId": {
+          "type": "string",
+          "description": "Related token document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tokenName": {
+          "type": "string",
+          "description": "Token name snapshot at time of event.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "project": {
+          "type": "string",
+          "description": "Project snapshot at time of event.",
+          "maxLength": 100
+        },
+        "environment": {
+          "type": "string",
+          "enum": ["local", "dev", "staging", "prod", "other"],
+          "description": "Environment snapshot at time of event."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["created", "updated", "token_replaced", "restored_version", "trashed", "restored", "deleted_forever", "imported"],
+          "description": "Audit event action type."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Concise human-readable description of the change.",
+          "maxLength": 400
+        },
+        "previousValue": {
+          "type": "string",
+          "description": "Previous token string snapshot if applicable.",
+          "maxLength": 16000
+        },
+        "newValue": {
+          "type": "string",
+          "description": "New token string snapshot if applicable.",
+          "maxLength": 16000
+        },
+        "version": {
+          "type": "number",
+          "description": "Token revision number associated with this event."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server event timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "tokenId",
+        "tokenName",
+        "project",
+        "environment",
+        "action",
+        "summary",
+        "previousValue",
+        "newValue",
+        "version",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and theme settings strictly owned by userId."
+    },
+    "/users/{userId}/tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/TokenEntry" },
+      "description": "User-owned token vault entries including soft-deleted items in Trash."
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/TokenHistory" },
+      "description": "Append-only immutable audit and token value history entries."
+    }
+  }
+}

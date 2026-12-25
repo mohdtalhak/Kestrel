@@ -1,0 +1,6 @@
+{
+  "name": "Kestrel",
+  "description": "A sharp developer token vault for Spring Boot, Postman, and DBeaver with live JWT inspection, expiry tracking, revision history, and trash recovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

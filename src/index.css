@@ -1,0 +1,111 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-sans: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    color-scheme: light;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-[#F7F7F5] text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA] transition-colors duration-200;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    @apply bg-amber-500/25 text-zinc-950 dark:bg-amber-400/25 dark:text-amber-100;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp architectural dot-grid backdrop */
+.kestrel-grid {
+  background-image: radial-gradient(rgba(9, 9, 11, 0.085) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.dark .kestrel-grid {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Subtle top specular bevel on dark surfaces */
+.surface-card {
+  @apply bg-white border border-zinc-200/90 dark:bg-[#111113] dark:border-[#222226];
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.04);
+}
+
+.dark .surface-card {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.045), 0 8px 30px -12px rgba(0, 0, 0, 0.65);
+}
+
+.surface-raised {
+  @apply bg-white border border-zinc-200 dark:bg-[#161619] dark:border-[#27272C];
+  box-shadow: 0 4px 20px -6px rgba(9, 9, 11, 0.08);
+}
+
+.dark .surface-raised {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 20px 50px -20px rgba(0, 0, 0, 0.85);
+}
+
+/* Sleek warm amber glow behind hero */
+.hero-glow {
+  background:
+    radial-gradient(60% 45% at 50% 0%, rgba(217, 119, 6, 0.12) 0%, rgba(217, 119, 6, 0) 70%),
+    radial-gradient(35% 30% at 85% 20%, rgba(245, 158, 11, 0.07) 0%, rgba(245, 158, 11, 0) 70%);
+}
+
+.dark .hero-glow {
+  background:
+    radial-gradient(58% 46% at 50% -5%, rgba(245, 158, 11, 0.17) 0%, rgba(245, 158, 11, 0.04) 40%, rgba(9, 9, 11, 0) 72%),
+    radial-gradient(35% 30% at 85% 25%, rgba(251, 191, 36, 0.08) 0%, rgba(9, 9, 11, 0) 70%);
+}
+
+/* Refined scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-zinc-300/80 dark:bg-zinc-700/70 rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-zinc-400 dark:bg-zinc-600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

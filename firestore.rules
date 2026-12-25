@@ -1,0 +1,267 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny all access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Hardened Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidNullableTimestamp(val) {
+      return val == null || val is timestamp;
+    }
+
+    function isValidEnvironment(env) {
+      return env in ['local', 'dev', 'staging', 'prod', 'other'];
+    }
+
+    function isValidAuthType(authType) {
+      return authType in ['bearer_jwt', 'api_key', 'refresh_token', 'oauth', 'db_credential', 'basic_auth', 'custom'];
+    }
+
+    function isValidHistoryAction(action) {
+      return action in ['created', 'updated', 'token_replaced', 'restored_version', 'trashed', 'restored', 'deleted_forever', 'imported'];
+    }
+
+    function isValidTags(tags) {
+      return tags is list
+        && tags.size() <= 10
+        && (tags.size() == 0 || (tags[0] is string && tags[0].size() <= 40));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 254
+        && data.photoURL is string && data.photoURL.size() <= 1000
+        && data.theme in ['light', 'dark']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTokenEntry(data, userId, tokenId) {
+      return data.id is string
+        && isValidId(data.id)
+        && data.id == tokenId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.project is string && data.project.size() <= 100
+        && isValidEnvironment(data.environment)
+        && isValidAuthType(data.authType)
+        && data.headerName is string && data.headerName.size() <= 100
+        && data.value is string && data.value.size() >= 1 && data.value.size() <= 16000
+        && data.endpoint is string && data.endpoint.size() <= 500
+        && data.accountLabel is string && data.accountLabel.size() <= 200
+        && data.roles is string && data.roles.size() <= 300
+        && data.notes is string && data.notes.size() <= 4000
+        && isValidTags(data.tags)
+        && data.isFavorite is bool
+        && data.isDeleted is bool
+        && isValidNullableTimestamp(data.deletedAt)
+        && isValidNullableTimestamp(data.expiresAt)
+        && isValidNullableTimestamp(data.issuedAt)
+        && data.jwtSubject is string && data.jwtSubject.size() <= 256
+        && data.jwtIssuer is string && data.jwtIssuer.size() <= 500
+        && data.version is number && data.version >= 1 && data.version <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTokenHistory(data, userId, historyId) {
+      return data.id is string
+        && isValidId(data.id)
+        && data.id == historyId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.tokenId is string && isValidId(data.tokenId)
+        && data.tokenName is string && data.tokenName.size() >= 1 && data.tokenName.size() <= 160
+        && data.project is string && data.project.size() <= 100
+        && isValidEnvironment(data.environment)
+        && isValidHistoryAction(data.action)
+        && data.summary is string && data.summary.size() <= 400
+        && data.previousValue is string && data.previousValue.size() <= 16000
+        && data.newValue is string && data.newValue.size() <= 16000
+        && data.version is number && data.version >= 1 && data.version <= 100000
+        && data.createdAt is timestamp;
+    }
+
+    // Private User Profiles (PII strictly isolated to owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'theme', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'theme', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'theme', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // User Token Vault Entries (Active + Soft-Deleted Trash)
+      match /tokens/{tokenId} {
+        allow get: if isValidId(userId) && isValidId(tokenId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && isOwner(userId)
+          && incoming().keys().hasAll([
+            'id', 'ownerId', 'name', 'project', 'environment', 'authType', 'headerName',
+            'value', 'endpoint', 'accountLabel', 'roles', 'notes', 'tags',
+            'isFavorite', 'isDeleted', 'deletedAt', 'expiresAt', 'issuedAt',
+            'jwtSubject', 'jwtIssuer', 'version', 'createdAt', 'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id', 'ownerId', 'name', 'project', 'environment', 'authType', 'headerName',
+            'value', 'endpoint', 'accountLabel', 'roles', 'notes', 'tags',
+            'isFavorite', 'isDeleted', 'deletedAt', 'expiresAt', 'issuedAt',
+            'jwtSubject', 'jwtIssuer', 'version', 'createdAt', 'updatedAt'
+          ])
+          && isValidTokenEntry(incoming(), userId, tokenId)
+          && incoming().isDeleted == false
+          && incoming().deletedAt == null
+          && incoming().version == 1
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && isValidTokenEntry(incoming(), userId, tokenId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit token details or replace token value
+            (
+              existing().isDeleted == false
+              && incoming().isDeleted == false
+              && incoming().deletedAt == null
+              && incoming().version >= existing().version
+              && incoming().version <= existing().version + 1
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'project', 'environment', 'authType', 'headerName',
+                'value', 'endpoint', 'accountLabel', 'roles', 'notes', 'tags',
+                'isFavorite', 'expiresAt', 'issuedAt', 'jwtSubject', 'jwtIssuer',
+                'version', 'updatedAt'
+              ])
+            ) ||
+            // Action: Toggle favorite
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt'])
+            ) ||
+            // Action: Move to Trash (soft delete)
+            (
+              existing().isDeleted == false
+              && incoming().isDeleted == true
+              && incoming().deletedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'isFavorite', 'updatedAt'])
+            ) ||
+            // Action: Restore from Trash
+            (
+              existing().isDeleted == true
+              && incoming().isDeleted == false
+              && incoming().deletedAt == null
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && existing().isDeleted == true;
+      }
+
+      // Append-Only Immutable History & Audit Log
+      match /history/{historyId} {
+        allow get: if isValidId(userId) && isValidId(historyId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(historyId)
+          && isOwner(userId)
+          && incoming().keys().hasAll([
+            'id', 'ownerId', 'tokenId', 'tokenName', 'project', 'environment',
+            'action', 'summary', 'previousValue', 'newValue', 'version', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'id', 'ownerId', 'tokenId', 'tokenName', 'project', 'environment',
+            'action', 'summary', 'previousValue', 'newValue', 'version', 'createdAt'
+          ])
+          && isValidTokenHistory(incoming(), userId, historyId)
+          && incoming().createdAt == request.time
+          && hasParentUser(userId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(historyId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}
