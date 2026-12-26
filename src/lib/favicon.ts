@@ -1,17 +1,17 @@
 const ACTIVE_DOT_COLOR = '#3B82F6';
-const INACTIVE_DOT_COLOR = '#71717A';
+const INACTIVE_DOT_COLOR = '#9CA3AF';
 
 export function buildKestrelFaviconSvg(active: boolean): string {
   const dotColor = active ? ACTIVE_DOT_COLOR : INACTIVE_DOT_COLOR;
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">',
     '<rect width="64" height="64" rx="14" fill="#09090B"/>',
-    '<g transform="translate(15 12) scale(1.5)">',
+    '<g transform="translate(21 6) scale(1.5)">',
     '<path d="M4 5.5L11.5 12L4 18.5V5.5Z" fill="#FBBF24"/>',
-    '<path d="M12.5 12L20 4.5V10.5L15.2 12L20 13.5V19.5L12.5 12Z" fill="#FBBF24" fill-opacity="0.88"/>',
+    '<path d="M12.5 12L20 4.5V10.5L15.2 12L20 13.5V19.5L12.5 12Z" fill="#FBBF24" fill-opacity="0.92"/>',
     '</g>',
-    '<circle cx="12" cy="52" r="10.5" fill="#09090B"/>',
-    `<circle cx="12" cy="52" r="7" fill="${dotColor}"/>`,
+    '<circle cx="15" cy="49" r="17" fill="#09090B"/>',
+    `<circle cx="15" cy="49" r="13.5" fill="${dotColor}"/>`,
     '</svg>',
   ].join('');
 }
