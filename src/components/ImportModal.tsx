@@ -1,17 +1,19 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { FileText, Trash2, Upload, X } from 'lucide-react';
-import { ENVIRONMENT_LABELS, TokenEnvironment } from '../types/token';
+import { AlertTriangle, FileText, Trash2, Upload, X } from 'lucide-react';
+import { ENVIRONMENT_LABELS, TokenEntry, TokenEnvironment } from '../types/token';
 import { maskToken, ParsedNoteCandidate, parseNotepadText } from '../lib/jwt';
+import { findDuplicateToken, normalizeTokenForCompare } from '../lib/loginRefresh';
 import { StatusText } from './StatusText';
 
 interface ImportModalProps {
   open: boolean;
+  existingTokens?: TokenEntry[];
   onClose: () => void;
   onImport: (items: ParsedNoteCandidate[]) => Promise<void>;
 }
 
-export function ImportModal({ open, onClose, onImport }: ImportModalProps) {
+export function ImportModal({ open, existingTokens = [], onClose, onImport }: ImportModalProps) {
   const [rawText, setRawText] = useState('');
   const [candidates, setCandidates] = useState<ParsedNoteCandidate[]>([]);
   const [step, setStep] = useState<'paste' | 'review'>('paste');
@@ -52,6 +54,33 @@ export function ImportModal({ open, onClose, onImport }: ImportModalProps) {
       setImporting(false);
     }
   };
+
+  const duplicateWarnings = useMemo(() => {
+    const map = new Map<string, string>();
+    const seenInBatch = new Map<string, string>();
+    for (const item of candidates) {
+      const existing = findDuplicateToken(item.value, existingTokens);
+      if (existing) {
+        map.set(
+          item.id,
+          existing.isDeleted
+            ? `Already in Trash as "${existing.name}"`
+            : `Already saved as "${existing.name}"`
+        );
+        continue;
+      }
+      const norm = normalizeTokenForCompare(item.value);
+      if (norm.length >= 4) {
+        const firstName = seenInBatch.get(norm);
+        if (firstName) {
+          map.set(item.id, `Duplicate in paste list (same as "${firstName}")`);
+        } else {
+          seenInBatch.set(norm, item.name || 'earlier entry');
+        }
+      }
+    }
+    return map;
+  }, [candidates, existingTokens]);
 
   return (
     <AnimatePresence>
@@ -128,47 +157,56 @@ export function ImportModal({ open, onClose, onImport }: ImportModalProps) {
                     Found <span className="font-mono font-semibold text-zinc-900 dark:text-white tabular-nums">{candidates.length}</span> entries. Edit names or environments before saving.
                   </p>
                   <div className="divide-y divide-zinc-200 dark:divide-[#1E1E22] border border-zinc-200 dark:border-[#222226] rounded-xl overflow-hidden">
-                    {candidates.map((item) => (
-                      <div key={item.id} className="p-3.5 bg-white dark:bg-[#111113] space-y-2.5">
-                        <div className="flex items-center gap-2.5">
-                          <input
-                            type="text"
-                            value={item.name}
-                            onChange={(e) => updateCandidate(item.id, { name: e.target.value })}
-                            className="flex-1 min-w-0 rounded-lg border border-zinc-300 dark:border-[#27272C] bg-transparent px-2.5 py-1.5 text-sm font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-500 dark:focus:border-amber-400"
-                          />
-                          <select
-                            value={item.environment}
-                            onChange={(e) =>
-                              updateCandidate(item.id, { environment: e.target.value as TokenEnvironment })
-                            }
-                            className="rounded-lg border border-zinc-300 dark:border-[#27272C] bg-white dark:bg-[#141417] px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-300"
-                          >
-                            {(Object.keys(ENVIRONMENT_LABELS) as TokenEnvironment[]).map((env) => (
-                              <option key={env} value={env}>
-                                {ENVIRONMENT_LABELS[env]}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={() => removeCandidate(item.id)}
-                            aria-label={`Remove ${item.name}`}
-                            className="p-1.5 rounded text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                          <code className="font-mono">{maskToken(item.value)}</code>
-                          <div className="flex items-center gap-2">
-                            <span>{item.project}</span>
-                            <span aria-hidden="true">·</span>
-                            <StatusText expiresAt={item.expiresAt} compact />
+                    {candidates.map((item) => {
+                      const dupWarning = duplicateWarnings.get(item.id);
+                      return (
+                        <div key={item.id} className="p-3.5 bg-white dark:bg-[#111113] space-y-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <input
+                              type="text"
+                              value={item.name}
+                              onChange={(e) => updateCandidate(item.id, { name: e.target.value })}
+                              className="flex-1 min-w-0 rounded-lg border border-zinc-300 dark:border-[#27272C] bg-transparent px-2.5 py-1.5 text-sm font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-amber-500 dark:focus:border-amber-400"
+                            />
+                            <select
+                              value={item.environment}
+                              onChange={(e) =>
+                                updateCandidate(item.id, { environment: e.target.value as TokenEnvironment })
+                              }
+                              className="rounded-lg border border-zinc-300 dark:border-[#27272C] bg-white dark:bg-[#141417] px-2.5 py-1.5 text-xs text-zinc-700 dark:text-zinc-300"
+                            >
+                              {(Object.keys(ENVIRONMENT_LABELS) as TokenEnvironment[]).map((env) => (
+                                <option key={env} value={env}>
+                                  {ENVIRONMENT_LABELS[env]}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => removeCandidate(item.id)}
+                              aria-label={`Remove ${item.name}`}
+                              className="p-1.5 rounded text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                            <code className="font-mono">{maskToken(item.value)}</code>
+                            <div className="flex items-center gap-2">
+                              <span>{item.project}</span>
+                              <span aria-hidden="true">·</span>
+                              <StatusText expiresAt={item.expiresAt} compact />
+                            </div>
+                          </div>
+                          {dupWarning && (
+                            <p className="inline-flex items-center gap-1.5 text-xs text-amber-800 dark:text-amber-300">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                              <span>{dupWarning}</span>
+                            </p>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

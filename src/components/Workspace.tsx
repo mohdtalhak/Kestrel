@@ -8,6 +8,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Download,
@@ -22,7 +23,10 @@ import {
   LogOut,
   Menu,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
+  RefreshCw,
   Search,
   Star,
   Trash2,
@@ -36,9 +40,11 @@ import {
   importParsedNotes,
   moveTokenToTrash,
   permanentlyDeleteToken,
+  replaceTokenFromRefresh,
   restoreTokenFromTrash,
   restoreTokenVersion,
   toggleTokenFavorite,
+  toggleTokenPin,
   updateTokenEntry,
 } from '../lib/vaultService';
 import {
@@ -62,6 +68,8 @@ import { useApp } from '../contexts/AppContext';
 import { BrandMark } from './BrandMark';
 import { ThemeToggle } from './ThemeToggle';
 import { StatusText } from './StatusText';
+import { ActiveSessionStrip } from './ActiveSessionStrip';
+import { RefreshTokenModal } from './RefreshTokenModal';
 import { TokenDrawer } from './TokenDrawer';
 import { ImportModal } from './ImportModal';
 import { HistoryView } from './HistoryView';
@@ -72,13 +80,15 @@ type SortMode = 'updated' | 'expiry' | 'name';
 type DisplayLayout = 'table' | 'grid';
 
 export function Workspace() {
-  const { user, profile, authReady, signOutUser, pushToast } = useApp();
+  const { user, profile, authReady, authError, retryProfileSync, signOutUser, pushToast } = useApp();
   const uid = user?.uid;
 
   const [tokens, setTokens] = useState<TokenEntry[]>([]);
   const [history, setHistory] = useState<TokenHistory[]>([]);
   const [tokensLoading, setTokensLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   const [view, setView] = useState<WorkspaceView>('all');
   const [selectedProject, setSelectedProject] = useState<string>('all');
@@ -91,6 +101,7 @@ export function Workspace() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<'create' | 'edit'>('create');
   const [activeTokenId, setActiveTokenId] = useState<string | null>(null);
+  const [refreshTarget, setRefreshTarget] = useState<TokenEntry | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [revealedCardIds, setRevealedCardIds] = useState<Record<string, boolean>>({});
@@ -130,10 +141,17 @@ export function Workspace() {
         const docs = snap.docs.map((d) => d.data() as TokenEntry);
         docs.sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
         setTokens(docs);
+        setSyncError(null);
         setTokensLoading(false);
       },
       (error) => {
         setTokensLoading(false);
+        const msg = error instanceof Error ? error.message : String(error);
+        setSyncError(
+          msg.includes('permission-denied-on-the-service') || msg.toLowerCase().includes('offline')
+            ? 'Unable to connect to Cloud Firestore. Verify this origin is allowed in your Google Cloud API key HTTP referrers and that Token Service API & Cloud Firestore API are enabled.'
+            : 'Unable to load your saved tokens right now.'
+        );
         handleFirestoreError(error, OperationType.LIST, path);
       }
     );
@@ -172,6 +190,11 @@ export function Workspace() {
 
   const favoriteCount = useMemo(
     () => activeTokens.filter((t) => t.isFavorite).length,
+    [activeTokens]
+  );
+
+  const pinnedTokens = useMemo(
+    () => activeTokens.filter((t) => Boolean(t.isPinned)),
     [activeTokens]
   );
 
@@ -348,6 +371,31 @@ export function Workspace() {
     e.stopPropagation();
     if (!uid) return;
     await toggleTokenFavorite(uid, token);
+  };
+
+  const handleTogglePin = async (token: TokenEntry, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (!uid) return;
+    const nowPinned = await toggleTokenPin(uid, token);
+    pushToast({
+      title: nowPinned ? `Pinned "${token.name}"` : `Unpinned "${token.name}"`,
+      description: nowPinned ? 'Added to Active sessions strip.' : 'Removed from Active sessions strip.',
+      tone: 'info',
+    });
+  };
+
+  const handleOpenRefresh = (token: TokenEntry) => {
+    setRefreshTarget(token);
+  };
+
+  const handleRefreshSave = async (token: TokenEntry, newValue: string, sourceNote?: string) => {
+    if (!uid) return;
+    const nextVersion = await replaceTokenFromRefresh(uid, token, newValue, sourceNote);
+    pushToast({
+      title: `Refreshed "${token.name}"`,
+      description: `Saved as v${nextVersion}. Previous token kept in History.`,
+      tone: 'success',
+    });
   };
 
   const handleImportNotes = async (candidates: ParsedNoteCandidate[]) => {
@@ -662,6 +710,50 @@ export function Workspace() {
 
         {/* Main Viewport */}
         <main className="flex-1 w-full max-w-[1260px] mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6">
+          {(authError || syncError) && (
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-300/70 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                <p className="text-xs sm:text-sm text-amber-900 dark:text-amber-200 leading-relaxed">
+                  {authError || syncError}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={async () => {
+                  setRetrying(true);
+                  try {
+                    setSyncError(null);
+                    await retryProfileSync();
+                  } finally {
+                    setRetrying(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-500/40 bg-white dark:bg-[#141417] text-amber-900 dark:text-amber-300 hover:bg-amber-100/70 dark:hover:bg-amber-500/20 transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${retrying ? 'animate-spin' : ''}`} />
+                {retrying ? 'Retrying…' : 'Retry'}
+              </button>
+            </div>
+          )}
+
+          {/* Active Sessions Quick-Copy Strip */}
+          {(view === 'all' || view === 'favorites') && (
+            <ActiveSessionStrip
+              tokens={pinnedTokens}
+              nowMs={nowMs}
+              copiedId={copiedId}
+              onCopy={(val, label, key) => handleCopy(val, label, key)}
+              onOpen={openEditDrawer}
+              onUnpin={(token) => handleTogglePin(token)}
+              onRefresh={handleOpenRefresh}
+            />
+          )}
+
           {/* Interactive Executive Summary Strip */}
           {(view === 'all' || view === 'favorites') && (
             <section aria-label="Token summary" className="space-y-4">
@@ -1105,6 +1197,34 @@ export function Workspace() {
                                         Bearer
                                       </button>
                                     )}
+                                    {token.loginUrl?.trim() && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenRefresh(token)}
+                                        title="Refresh via login template"
+                                        aria-label={`Refresh ${token.name}`}
+                                        className="p-1.5 rounded-md text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors"
+                                      >
+                                        <RefreshCw className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleTogglePin(token, e)}
+                                      title={token.isPinned ? 'Unpin from Active Sessions' : 'Pin to Active Sessions'}
+                                      aria-label={token.isPinned ? `Unpin ${token.name}` : `Pin ${token.name}`}
+                                      className={`p-1.5 rounded-md transition-colors ${
+                                        token.isPinned
+                                          ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10'
+                                          : 'text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-zinc-800'
+                                      }`}
+                                    >
+                                      {token.isPinned ? (
+                                        <PinOff className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <Pin className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => openEditDrawer(token)}
@@ -1237,14 +1357,44 @@ export function Workspace() {
                                 Bearer
                               </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveToTrash(token)}
-                              aria-label={`Move ${token.name} to Trash`}
-                              className="p-1.5 rounded-md text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              {token.loginUrl?.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRefresh(token)}
+                                  title="Refresh via login template"
+                                  aria-label={`Refresh ${token.name}`}
+                                  className="p-1.5 rounded-md text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => handleTogglePin(token, e)}
+                                title={token.isPinned ? 'Unpin from Active Sessions' : 'Pin to Active Sessions'}
+                                aria-label={token.isPinned ? `Unpin ${token.name}` : `Pin ${token.name}`}
+                                className={`p-1.5 rounded-md transition-colors ${
+                                  token.isPinned
+                                    ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-500/10'
+                                    : 'text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-zinc-800'
+                                }`}
+                              >
+                                {token.isPinned ? (
+                                  <PinOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Pin className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveToTrash(token)}
+                                aria-label={`Move ${token.name} to Trash`}
+                                className="p-1.5 rounded-md text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
                         </motion.div>
                       );
@@ -1261,6 +1411,7 @@ export function Workspace() {
         open={drawerOpen}
         mode={drawerMode}
         token={activeTokenForDrawer}
+        allTokens={tokens}
         historyItems={history}
         existingProjects={projectList.map(([p]) => p)}
         nowMs={nowMs}
@@ -1268,13 +1419,31 @@ export function Workspace() {
         onSave={handleSaveToken}
         onTrash={handleMoveToTrash}
         onRestoreVersion={handleRestoreVersion}
+        onSwitchToken={(target) => {
+          setDrawerMode('edit');
+          setActiveTokenId(target.id);
+        }}
+        onRestoreTrashed={handleRestoreFromTrash}
+        onOpenRefresh={(target) => {
+          setDrawerOpen(false);
+          setRefreshTarget(target);
+        }}
         onCopy={(val, label) => handleCopy(val, label)}
       />
 
       <ImportModal
         open={importOpen}
+        existingTokens={tokens}
         onClose={() => setImportOpen(false)}
         onImport={handleImportNotes}
+      />
+
+      <RefreshTokenModal
+        open={refreshTarget !== null}
+        token={refreshTarget}
+        onClose={() => setRefreshTarget(null)}
+        onSaveNewValue={handleRefreshSave}
+        onCopy={(val, label) => handleCopy(val, label)}
       />
     </div>
   );

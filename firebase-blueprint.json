@@ -125,6 +125,40 @@
           "type": "boolean",
           "description": "Pinned favorite flag."
         },
+        "isPinned": {
+          "type": "boolean",
+          "description": "Optional flag pinning token to the Active Session quick-copy strip."
+        },
+        "loginUrl": {
+          "type": "string",
+          "description": "Optional login endpoint URL for one-click token refresh.",
+          "maxLength": 500
+        },
+        "loginMethod": {
+          "type": "string",
+          "enum": ["POST", "PUT", "GET"],
+          "description": "Optional HTTP method for the login endpoint."
+        },
+        "loginBodyTemplate": {
+          "type": "string",
+          "description": "Optional JSON request body template supporting {{placeholder}} prompts.",
+          "maxLength": 2000
+        },
+        "loginHeadersTemplate": {
+          "type": "string",
+          "description": "Optional JSON headers template for the login request.",
+          "maxLength": 1000
+        },
+        "loginTokenPath": {
+          "type": "string",
+          "description": "Optional dot-path into the JSON response for extracting access token.",
+          "maxLength": 160
+        },
+        "loginRefreshPath": {
+          "type": "string",
+          "description": "Optional dot-path into the JSON response for extracting refresh token.",
+          "maxLength": 160
+        },
         "isDeleted": {
           "type": "boolean",
           "description": "Soft-delete flag indicating the token is in Trash."

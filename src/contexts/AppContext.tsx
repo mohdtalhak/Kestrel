@@ -37,6 +37,7 @@ interface AppContextValue {
   toasts: ToastMessage[];
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
+  retryProfileSync: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -81,30 +82,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [dismissToast]
   );
 
+  const syncUserProfile = useCallback(async (nextUser: User) => {
+    try {
+      const initialTheme = getInitialTheme();
+      const ensured = await ensureUserProfile(nextUser, initialTheme);
+      setProfile(ensured);
+      if (ensured.theme === 'light' || ensured.theme === 'dark') {
+        setTheme(ensured.theme);
+      }
+      setAuthError(null);
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      if (raw.includes('permission-denied-on-the-service')) {
+        setAuthError(
+          'Firebase denied access from this domain or service. Check your Google Cloud API key HTTP referrers and enabled APIs (Identity Toolkit API, Token Service API, Cloud Firestore API).'
+        );
+      } else if (raw.toLowerCase().includes('offline')) {
+        setAuthError(
+          'Could not reach Cloud Firestore from this browser. Check your internet connection and verify this site URL is allowed in your Google Cloud API key referrer restrictions.'
+        );
+      } else {
+        setAuthError('Signed in, but could not load your profile settings.');
+      }
+      console.error('Failed to sync user profile:', raw);
+    }
+  }, []);
+
+  const retryProfileSync = useCallback(async () => {
+    if (!user) return;
+    setAuthError(null);
+    await syncUserProfile(user);
+  }, [user, syncUserProfile]);
+
   // Subscribe to Firebase Auth state
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {
-        try {
-          const initialTheme = getInitialTheme();
-          const ensured = await ensureUserProfile(nextUser, initialTheme);
-          setProfile(ensured);
-          if (ensured.theme === 'light' || ensured.theme === 'dark') {
-            setTheme(ensured.theme);
-          }
-          setAuthError(null);
-        } catch (error) {
-          console.error('Failed to sync user profile:', error);
-          setAuthError('Signed in, but could not load your profile settings.');
-        }
+        await syncUserProfile(nextUser);
       } else {
         setProfile(null);
+        setAuthError(null);
       }
       setAuthReady(true);
     });
     return unsub;
-  }, []);
+  }, [syncUserProfile]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -162,6 +185,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toasts,
         pushToast,
         dismissToast,
+        retryProfileSync,
       }}
     >
       {children}

@@ -71,6 +71,16 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOptionalLoginFields(data) {
+      return (!('isPinned' in data) || data.isPinned is bool)
+        && (!('loginUrl' in data) || (data.loginUrl is string && data.loginUrl.size() <= 500))
+        && (!('loginMethod' in data) || data.loginMethod in ['POST', 'PUT', 'GET'])
+        && (!('loginBodyTemplate' in data) || (data.loginBodyTemplate is string && data.loginBodyTemplate.size() <= 2000))
+        && (!('loginHeadersTemplate' in data) || (data.loginHeadersTemplate is string && data.loginHeadersTemplate.size() <= 1000))
+        && (!('loginTokenPath' in data) || (data.loginTokenPath is string && data.loginTokenPath.size() <= 160))
+        && (!('loginRefreshPath' in data) || (data.loginRefreshPath is string && data.loginRefreshPath.size() <= 160));
+    }
+
     function isValidTokenEntry(data, userId, tokenId) {
       return data.id is string
         && isValidId(data.id)
@@ -99,7 +109,8 @@ service cloud.firestore {
         && data.jwtIssuer is string && data.jwtIssuer.size() <= 500
         && data.version is number && data.version >= 1 && data.version <= 100000
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && isValidOptionalLoginFields(data);
     }
 
     function isValidTokenHistory(data, userId, historyId) {
@@ -169,8 +180,10 @@ service cloud.firestore {
           && incoming().keys().hasOnly([
             'id', 'ownerId', 'name', 'project', 'environment', 'authType', 'headerName',
             'value', 'endpoint', 'accountLabel', 'roles', 'notes', 'tags',
-            'isFavorite', 'isDeleted', 'deletedAt', 'expiresAt', 'issuedAt',
-            'jwtSubject', 'jwtIssuer', 'version', 'createdAt', 'updatedAt'
+            'isFavorite', 'isPinned', 'isDeleted', 'deletedAt', 'expiresAt', 'issuedAt',
+            'jwtSubject', 'jwtIssuer', 'loginUrl', 'loginMethod', 'loginBodyTemplate',
+            'loginHeadersTemplate', 'loginTokenPath', 'loginRefreshPath',
+            'version', 'createdAt', 'updatedAt'
           ])
           && isValidTokenEntry(incoming(), userId, tokenId)
           && incoming().isDeleted == false
@@ -191,7 +204,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Edit token details or replace token value
+            // Action: Edit token details, login template, or replace token value
             (
               existing().isDeleted == false
               && incoming().isDeleted == false
@@ -201,7 +214,9 @@ service cloud.firestore {
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'name', 'project', 'environment', 'authType', 'headerName',
                 'value', 'endpoint', 'accountLabel', 'roles', 'notes', 'tags',
-                'isFavorite', 'expiresAt', 'issuedAt', 'jwtSubject', 'jwtIssuer',
+                'isFavorite', 'isPinned', 'expiresAt', 'issuedAt', 'jwtSubject', 'jwtIssuer',
+                'loginUrl', 'loginMethod', 'loginBodyTemplate', 'loginHeadersTemplate',
+                'loginTokenPath', 'loginRefreshPath',
                 'version', 'updatedAt'
               ])
             ) ||
@@ -209,12 +224,17 @@ service cloud.firestore {
             (
               incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt'])
             ) ||
+            // Action: Toggle Active Session pin
+            (
+              existing().isDeleted == false
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt'])
+            ) ||
             // Action: Move to Trash (soft delete)
             (
               existing().isDeleted == false
               && incoming().isDeleted == true
               && incoming().deletedAt == request.time
-              && incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'isFavorite', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'isFavorite', 'isPinned', 'updatedAt'])
             ) ||
             // Action: Restore from Trash
             (

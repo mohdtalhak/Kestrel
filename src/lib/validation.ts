@@ -20,6 +20,10 @@ export const LIMITS = {
   tagItemMax: 40,
   jwtSubjectMax: 256,
   jwtIssuerMax: 500,
+  loginUrlMax: 500,
+  loginBodyMax: 2000,
+  loginHeadersMax: 1000,
+  loginPathMax: 160,
   summaryMax: 400,
   versionMax: 100000,
 } as const;

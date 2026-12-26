@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   Check,
   Code2,
   Copy,
   Eye,
   EyeOff,
   History,
+  Pin,
+  PinOff,
+  RefreshCw,
   RotateCcw,
   Save,
   Star,
@@ -18,6 +22,7 @@ import {
   AUTH_TYPE_LABELS,
   ENVIRONMENT_LABELS,
   HISTORY_ACTION_LABELS,
+  LoginMethod,
   PROJECT_SUGGESTIONS,
   TokenAuthType,
   TokenEntry,
@@ -32,6 +37,7 @@ import {
   maskToken,
   toDateTimeLocalValue,
 } from '../lib/jwt';
+import { findDuplicateToken, hasPlaintextPasswordWarning } from '../lib/loginRefresh';
 import { LIMITS, validateTokenInput } from '../lib/validation';
 import { StatusText } from './StatusText';
 import { JsonCodeView } from './JsonCodeView';
@@ -40,6 +46,7 @@ interface TokenDrawerProps {
   open: boolean;
   mode: 'create' | 'edit';
   token: TokenEntry | null;
+  allTokens: TokenEntry[];
   historyItems: TokenHistory[];
   existingProjects: string[];
   nowMs: number;
@@ -47,10 +54,13 @@ interface TokenDrawerProps {
   onSave: (input: TokenFormInput, existingToken: TokenEntry | null) => Promise<void>;
   onTrash: (token: TokenEntry) => Promise<void>;
   onRestoreVersion: (token: TokenEntry, value: string, fromVersion: number) => Promise<void>;
+  onSwitchToken: (token: TokenEntry) => void;
+  onRestoreTrashed: (token: TokenEntry) => Promise<void>;
+  onOpenRefresh?: (token: TokenEntry) => void;
   onCopy: (text: string, label: string) => void;
 }
 
-type DrawerTab = 'details' | 'jwt' | 'history';
+type DrawerTab = 'details' | 'login' | 'jwt' | 'history';
 
 function emptyForm(): TokenFormInput {
   return {
@@ -66,10 +76,17 @@ function emptyForm(): TokenFormInput {
     notes: '',
     tags: [],
     isFavorite: false,
+    isPinned: false,
     expiresAtISO: '',
     issuedAtISO: '',
     jwtSubject: '',
     jwtIssuer: '',
+    loginUrl: '',
+    loginMethod: 'POST',
+    loginBodyTemplate: '',
+    loginHeadersTemplate: '',
+    loginTokenPath: '',
+    loginRefreshPath: '',
   };
 }
 
@@ -87,10 +104,17 @@ function tokenToForm(t: TokenEntry): TokenFormInput {
     notes: t.notes,
     tags: t.tags,
     isFavorite: t.isFavorite,
+    isPinned: Boolean(t.isPinned),
     expiresAtISO: toDateTimeLocalValue(t.expiresAt?.toDate() ?? null),
     issuedAtISO: toDateTimeLocalValue(t.issuedAt?.toDate() ?? null),
     jwtSubject: t.jwtSubject,
     jwtIssuer: t.jwtIssuer,
+    loginUrl: t.loginUrl ?? '',
+    loginMethod: t.loginMethod ?? 'POST',
+    loginBodyTemplate: t.loginBodyTemplate ?? '',
+    loginHeadersTemplate: t.loginHeadersTemplate ?? '',
+    loginTokenPath: t.loginTokenPath ?? '',
+    loginRefreshPath: t.loginRefreshPath ?? '',
   };
 }
 
@@ -101,6 +125,7 @@ export function TokenDrawer({
   open,
   mode,
   token,
+  allTokens,
   historyItems,
   existingProjects,
   nowMs,
@@ -108,6 +133,9 @@ export function TokenDrawer({
   onSave,
   onTrash,
   onRestoreVersion,
+  onSwitchToken,
+  onRestoreTrashed,
+  onOpenRefresh,
   onCopy,
 }: TokenDrawerProps) {
   const [form, setForm] = useState<TokenFormInput>(emptyForm);
@@ -116,6 +144,7 @@ export function TokenDrawer({
   const [activeTab, setActiveTab] = useState<DrawerTab>('details');
   const [saving, setSaving] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [restoringDuplicate, setRestoringDuplicate] = useState(false);
   const [revealedHistoryIds, setRevealedHistoryIds] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -147,6 +176,34 @@ export function TokenDrawer({
 
   const decoded = useMemo(() => decodeJwt(form.value), [form.value]);
   const hasWhitespaceEdge = form.value.length > 0 && form.value !== form.value.trim();
+  const duplicateMatch = useMemo(
+    () => findDuplicateToken(form.value, allTokens, mode === 'edit' ? token?.id : null),
+    [form.value, allTokens, mode, token?.id]
+  );
+  const plaintextPasswordDetected = useMemo(
+    () => hasPlaintextPasswordWarning(form.loginBodyTemplate),
+    [form.loginBodyTemplate]
+  );
+  const loginTemplateDirty = useMemo(() => {
+    if (mode !== 'edit' || !token) return true;
+    return (
+      form.loginUrl.trim() !== (token.loginUrl ?? '').trim() ||
+      form.loginMethod !== (token.loginMethod ?? 'POST') ||
+      form.loginBodyTemplate !== (token.loginBodyTemplate ?? '') ||
+      form.loginHeadersTemplate !== (token.loginHeadersTemplate ?? '') ||
+      form.loginTokenPath.trim() !== (token.loginTokenPath ?? '').trim() ||
+      form.loginRefreshPath.trim() !== (token.loginRefreshPath ?? '').trim()
+    );
+  }, [
+    mode,
+    token,
+    form.loginUrl,
+    form.loginMethod,
+    form.loginBodyTemplate,
+    form.loginHeadersTemplate,
+    form.loginTokenPath,
+    form.loginRefreshPath,
+  ]);
 
   const tokenHistory = useMemo(() => {
     if (!token) return [];
@@ -288,6 +345,30 @@ export function TokenDrawer({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {mode === 'edit' && token?.loginUrl?.trim() && onOpenRefresh && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRefresh(token)}
+                    title="Refresh token via login template"
+                    aria-label="Refresh token via login template"
+                    className="p-2 rounded-lg border border-amber-300/70 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-100/70 dark:hover:bg-amber-500/20 transition-colors"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, isPinned: !prev.isPinned }))}
+                  title={form.isPinned ? 'Unpin from Active Sessions' : 'Pin to Active Sessions'}
+                  aria-label={form.isPinned ? 'Unpin from Active Sessions' : 'Pin to Active Sessions'}
+                  className={`p-2 rounded-lg border transition-colors ${
+                    form.isPinned
+                      ? 'border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                      : 'border-zinc-200 dark:border-[#27272C] text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {form.isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                </button>
                 <button
                   type="button"
                   onClick={() => setForm((prev) => ({ ...prev, isFavorite: !prev.isFavorite }))}
@@ -313,10 +394,11 @@ export function TokenDrawer({
             </div>
 
             {/* Tabs */}
-            <div className="px-6 pt-3 pb-0 border-b border-zinc-200 dark:border-[#1E1E22] flex items-center gap-6 shrink-0">
+            <div className="px-6 pt-3 pb-0 border-b border-zinc-200 dark:border-[#1E1E22] flex items-center gap-5 overflow-x-auto shrink-0">
               {([
-                { id: 'details', label: 'Details & value' },
-                { id: 'jwt', label: decoded ? 'JWT Inspector' : 'cURL snippet' },
+                { id: 'details', label: 'Details' },
+                { id: 'login', label: 'Login template' },
+                { id: 'jwt', label: decoded ? 'JWT Inspector' : 'cURL' },
                 ...(mode === 'edit' ? [{ id: 'history', label: `History (${tokenHistory.length})` }] : []),
               ] as const).map((tab) => {
                 const active = activeTab === tab.id;
@@ -459,6 +541,56 @@ export function TokenDrawer({
                           >
                             Trim
                           </button>
+                        </div>
+                      )}
+
+                      {duplicateMatch && (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/90 dark:bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                          <div className="flex items-start gap-2 min-w-0 flex-1">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                            <span className="leading-relaxed">
+                              {duplicateMatch.isDeleted ? (
+                                <>
+                                  This exact token is in Trash as{' '}
+                                  <strong className="font-semibold">&ldquo;{duplicateMatch.name}&rdquo;</strong>.
+                                </>
+                              ) : (
+                                <>
+                                  Already saved as{' '}
+                                  <strong className="font-semibold">&ldquo;{duplicateMatch.name}&rdquo;</strong>{' '}
+                                  ({duplicateMatch.project || 'Uncategorized'} ·{' '}
+                                  {ENVIRONMENT_LABELS[duplicateMatch.environment]}).
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          {duplicateMatch.isDeleted ? (
+                            <button
+                              type="button"
+                              disabled={restoringDuplicate}
+                              onClick={async () => {
+                                setRestoringDuplicate(true);
+                                try {
+                                  await onRestoreTrashed(duplicateMatch);
+                                  onSwitchToken(duplicateMatch);
+                                } finally {
+                                  setRestoringDuplicate(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300 underline shrink-0 disabled:opacity-60"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              {restoringDuplicate ? 'Restoring…' : 'Restore from Trash'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onSwitchToken(duplicateMatch)}
+                              className="font-semibold text-amber-800 dark:text-amber-300 underline shrink-0"
+                            >
+                              Open existing
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -675,6 +807,165 @@ export function TokenDrawer({
                         className={`${inputCls} resize-y`}
                       />
                     </div>
+                  </motion.div>
+                )}
+
+                {activeTab === 'login' && (
+                  <motion.div
+                    key="login"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.16 }}
+                    className="space-y-5"
+                  >
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                      Save your login endpoint to refresh this token in one click and store the new value as <span className="font-mono text-zinc-900 dark:text-zinc-200">v+1</span> in History. Requests run directly from your browser, so the API must allow CORS or run on <span className="font-mono text-zinc-900 dark:text-zinc-200">localhost</span>.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-[110px_1fr] gap-3">
+                      <div>
+                        <label htmlFor="tok-login-method" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                          Method
+                        </label>
+                        <select
+                          id="tok-login-method"
+                          value={form.loginMethod}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, loginMethod: e.target.value as LoginMethod }))
+                          }
+                          className={`${inputCls} font-mono`}
+                        >
+                          <option value="POST">POST</option>
+                          <option value="PUT">PUT</option>
+                          <option value="GET">GET</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label htmlFor="tok-login-url" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                          Login endpoint URL
+                        </label>
+                        <input
+                          id="tok-login-url"
+                          type="url"
+                          maxLength={LIMITS.loginUrlMax}
+                          placeholder="http://localhost:8080/api/auth/login"
+                          value={form.loginUrl}
+                          onChange={(e) => setForm((prev) => ({ ...prev, loginUrl: e.target.value }))}
+                          className={`${inputCls} font-mono`}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="tok-login-headers" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                        Headers template (optional JSON)
+                      </label>
+                      <textarea
+                        id="tok-login-headers"
+                        rows={2}
+                        spellCheck={false}
+                        maxLength={LIMITS.loginHeadersMax}
+                        placeholder='{"X-Tenant-Id": "local"}'
+                        value={form.loginHeadersTemplate}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, loginHeadersTemplate: e.target.value }))
+                        }
+                        className={`${inputCls} font-mono text-xs resize-y`}
+                      />
+                    </div>
+
+                    {form.loginMethod !== 'GET' && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="tok-login-body" className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                            Request body template (JSON)
+                          </label>
+                          <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-500">
+                            Use {'{{password}}'} to prompt
+                          </span>
+                        </div>
+                        <textarea
+                          id="tok-login-body"
+                          rows={5}
+                          spellCheck={false}
+                          maxLength={LIMITS.loginBodyMax}
+                          placeholder={'{\n  "email": "{{email}}",\n  "password": "{{password}}"\n}'}
+                          value={form.loginBodyTemplate}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, loginBodyTemplate: e.target.value }))
+                          }
+                          className="w-full rounded-lg border border-zinc-300 dark:border-[#27272C] bg-zinc-50 dark:bg-[#09090B] px-3.5 py-2.5 text-xs font-mono leading-relaxed text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-amber-500/35 focus:border-amber-500 dark:focus:border-amber-400 transition-colors resize-y"
+                        />
+                        {plaintextPasswordDetected && (
+                          <div className="rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3 py-2 flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                            <span>
+                              Avoid saving real passwords in templates. Replace the value with{' '}
+                              <code className="font-mono font-semibold">{'"{{password}}"'}</code> so Kestrel prompts you privately only when refreshing.
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-zinc-100 dark:border-[#1E1E22]">
+                      <div>
+                        <label htmlFor="tok-login-token-path" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                          Access token JSON path
+                        </label>
+                        <input
+                          id="tok-login-token-path"
+                          type="text"
+                          maxLength={LIMITS.loginPathMax}
+                          placeholder="Auto-detect (e.g. data.accessToken)"
+                          value={form.loginTokenPath}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, loginTokenPath: e.target.value }))
+                          }
+                          className={`${inputCls} font-mono text-xs`}
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="tok-login-refresh-path" className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                          Refresh token JSON path
+                        </label>
+                        <input
+                          id="tok-login-refresh-path"
+                          type="text"
+                          maxLength={LIMITS.loginPathMax}
+                          placeholder="Optional (e.g. data.refreshToken)"
+                          value={form.loginRefreshPath}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, loginRefreshPath: e.target.value }))
+                          }
+                          className={`${inputCls} font-mono text-xs`}
+                        />
+                      </div>
+                    </div>
+
+                    {mode === 'edit' && token && onOpenRefresh && (
+                      <div className="pt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200 dark:border-[#222226] bg-zinc-50 dark:bg-[#141417] px-4 py-3">
+                        <span className="text-xs text-zinc-600 dark:text-zinc-400">
+                          {!form.loginUrl.trim()
+                            ? 'Add a login URL and save to enable one-click refresh.'
+                            : loginTemplateDirty
+                              ? 'Save changes first to test your updated login template.'
+                              : 'Ready to fetch a fresh token from your saved template.'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!token.loginUrl?.trim() || loginTemplateDirty}
+                          onClick={() => onOpenRefresh(token)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-amber-400 dark:text-zinc-950 dark:hover:bg-amber-300 transition-colors disabled:opacity-45 whitespace-nowrap shrink-0"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Test &amp; refresh now
+                        </button>
+                      </div>
+                    )}
                   </motion.div>
                 )}
 

@@ -25,6 +25,8 @@ export type TokenStatus = 'active' | 'expiring' | 'expired' | 'no_expiry';
 
 export type ThemeMode = 'light' | 'dark';
 
+export type LoginMethod = 'POST' | 'PUT' | 'GET';
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -50,12 +52,19 @@ export interface TokenEntry {
   notes: string;
   tags: string[];
   isFavorite: boolean;
+  isPinned?: boolean;
   isDeleted: boolean;
   deletedAt: Timestamp | null;
   expiresAt: Timestamp | null;
   issuedAt: Timestamp | null;
   jwtSubject: string;
   jwtIssuer: string;
+  loginUrl?: string;
+  loginMethod?: LoginMethod;
+  loginBodyTemplate?: string;
+  loginHeadersTemplate?: string;
+  loginTokenPath?: string;
+  loginRefreshPath?: string;
   version: number;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -89,10 +98,17 @@ export interface TokenFormInput {
   notes: string;
   tags: string[];
   isFavorite: boolean;
+  isPinned: boolean;
   expiresAtISO: string; // datetime-local string or empty
   issuedAtISO: string;
   jwtSubject: string;
   jwtIssuer: string;
+  loginUrl: string;
+  loginMethod: LoginMethod;
+  loginBodyTemplate: string;
+  loginHeadersTemplate: string;
+  loginTokenPath: string;
+  loginRefreshPath: string;
 }
 
 export type WorkspaceView = 'all' | 'favorites' | 'history' | 'trash';

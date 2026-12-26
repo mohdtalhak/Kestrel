@@ -112,6 +112,13 @@ function buildTokenPayload(
   const safeSub = clampStr(input.jwtSubject.trim(), LIMITS.jwtSubjectMax);
   const safeIss = clampStr(input.jwtIssuer.trim(), LIMITS.jwtIssuerMax);
 
+  const safeLoginUrl = clampStr(input.loginUrl.trim(), LIMITS.loginUrlMax);
+  const safeLoginMethod = input.loginMethod || 'POST';
+  const safeLoginBody = clampStr(input.loginBodyTemplate, LIMITS.loginBodyMax);
+  const safeLoginHeaders = clampStr(input.loginHeadersTemplate, LIMITS.loginHeadersMax);
+  const safeLoginTokenPath = clampStr(input.loginTokenPath.trim(), LIMITS.loginPathMax);
+  const safeLoginRefreshPath = clampStr(input.loginRefreshPath.trim(), LIMITS.loginPathMax);
+
   const expiresAt = parseDateTimeLocalToTimestamp(input.expiresAtISO);
   const issuedAt = parseDateTimeLocalToTimestamp(input.issuedAtISO);
 
@@ -131,12 +138,19 @@ function buildTokenPayload(
       notes: safeNotes,
       tags: safeTags,
       isFavorite: input.isFavorite,
+      isPinned: input.isPinned,
       isDeleted: false,
       deletedAt: null,
       expiresAt,
       issuedAt,
       jwtSubject: safeSub,
       jwtIssuer: safeIss,
+      loginUrl: safeLoginUrl,
+      loginMethod: safeLoginMethod,
+      loginBodyTemplate: safeLoginBody,
+      loginHeadersTemplate: safeLoginHeaders,
+      loginTokenPath: safeLoginTokenPath,
+      loginRefreshPath: safeLoginRefreshPath,
       version: 1,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -158,12 +172,19 @@ function buildTokenPayload(
     notes: safeNotes,
     tags: safeTags,
     isFavorite: input.isFavorite,
+    isPinned: input.isPinned,
     isDeleted: false,
     deletedAt: null,
     expiresAt,
     issuedAt,
     jwtSubject: safeSub,
     jwtIssuer: safeIss,
+    loginUrl: safeLoginUrl,
+    loginMethod: safeLoginMethod,
+    loginBodyTemplate: safeLoginBody,
+    loginHeadersTemplate: safeLoginHeaders,
+    loginTokenPath: safeLoginTokenPath,
+    loginRefreshPath: safeLoginRefreshPath,
     version,
     createdAt: existing!.createdAt,
     updatedAt: serverTimestamp(),
@@ -343,6 +364,73 @@ export async function toggleTokenFavorite(uid: string, token: TokenEntry): Promi
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleTokenPin(uid: string, token: TokenEntry): Promise<boolean> {
+  const nextPinned = !token.isPinned;
+  const path = `users/${uid}/tokens/${token.id}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'tokens', token.id), {
+      isPinned: nextPinned,
+      updatedAt: serverTimestamp(),
+    });
+    return nextPinned;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function replaceTokenFromRefresh(
+  uid: string,
+  existing: TokenEntry,
+  newValue: string,
+  sourceNote?: string
+): Promise<number> {
+  const exactValue = clampStr(newValue, LIMITS.valueMax);
+  const nextVersion = Math.min(LIMITS.versionMax, existing.version + 1);
+  const decoded = decodeJwt(exactValue);
+  const tokenRef = doc(db, 'users', uid, 'tokens', existing.id);
+  const historyId = generateSafeId('hist');
+  const historyRef = doc(db, 'users', uid, 'history', historyId);
+
+  const batch = writeBatch(db);
+  batch.update(tokenRef, {
+    value: exactValue,
+    expiresAt: decoded?.expiresAt ? Timestamp.fromDate(decoded.expiresAt) : existing.expiresAt,
+    issuedAt: decoded?.issuedAt ? Timestamp.fromDate(decoded.issuedAt) : existing.issuedAt,
+    jwtSubject: decoded ? clampStr(decoded.subject, LIMITS.jwtSubjectMax) : existing.jwtSubject,
+    jwtIssuer: decoded ? clampStr(decoded.issuer, LIMITS.jwtIssuerMax) : existing.jwtIssuer,
+    roles: decoded?.roles ? clampStr(decoded.roles, LIMITS.rolesMax) : existing.roles,
+    accountLabel: decoded?.accountLabel
+      ? clampStr(decoded.accountLabel, LIMITS.accountLabelMax)
+      : existing.accountLabel,
+    version: nextVersion,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(
+    historyRef,
+    buildHistoryDoc(uid, historyId, {
+      tokenId: existing.id,
+      tokenName: existing.name,
+      project: existing.project,
+      environment: existing.environment,
+      action: 'token_replaced',
+      summary: sourceNote
+        ? `Refreshed via login template (v${existing.version} → v${nextVersion}). ${sourceNote}`
+        : `Refreshed via login template (v${existing.version} → v${nextVersion}).`,
+      previousValue: existing.value,
+      newValue: exactValue,
+      version: nextVersion,
+    })
+  );
+
+  try {
+    await batch.commit();
+    return nextVersion;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/tokens/${existing.id}`);
   }
 }
 
