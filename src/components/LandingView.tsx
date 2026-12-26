@@ -101,7 +101,7 @@ export function LandingView() {
       {/* Top Bar: Clean 3-zone contract */}
       <header className="relative z-10 w-full max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
         <a href="#top" className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 group">
-          <BrandMark size="md" status="inactive" ringClassName="ring-[#F7F7F5] dark:ring-[#09090B]" />
+          <BrandMark size="md" />
           <span className="font-display text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
             Kestrel
           </span>
