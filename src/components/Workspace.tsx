@@ -66,6 +66,7 @@ import {
 } from '../lib/jwt';
 import { useApp } from '../contexts/AppContext';
 import { BrandMark } from './BrandMark';
+import { setFaviconActive } from '../lib/favicon';
 import { ThemeToggle } from './ThemeToggle';
 import { StatusText } from './StatusText';
 import { ActiveSessionStrip } from './ActiveSessionStrip';
@@ -210,6 +211,19 @@ export function Workspace() {
     }
     return { active, expiring, expired, total: active + expiring + expired };
   }, [activeTokens, nowMs]);
+
+  const hasActiveToken =
+    refreshTarget !== null || statusCounts.active > 0 || statusCounts.expiring > 0;
+
+  useEffect(() => {
+    setFaviconActive(hasActiveToken);
+  }, [hasActiveToken]);
+
+  useEffect(() => {
+    return () => {
+      setFaviconActive(false);
+    };
+  }, []);
 
   const projectList = useMemo(() => {
     const map = new Map<string, number>();
@@ -473,7 +487,7 @@ export function Workspace() {
     <div className="flex flex-col h-full">
       <div className="px-5 h-16 flex items-center justify-between border-b border-zinc-200 dark:border-[#1E1E22] shrink-0">
         <span className="inline-flex items-center gap-2.5">
-          <BrandMark size="md" />
+          <BrandMark size="md" status={hasActiveToken ? 'active' : 'inactive'} />
           <span className="font-display text-lg font-bold tracking-tight text-zinc-950 dark:text-white">
             Kestrel
           </span>
